@@ -728,7 +728,7 @@ async function save(){
     }else await S.db.collection('visits').add(rec);
     if(edited)delAssets(S.editRemoved); /* photos taken out during the edit, now no longer referenced */
     S.editAdded=[];S.editRemoved=[];
-    saveItems(rec.samples);
+    saveItems(rec.samples);gsWaitFor(v=>v.createdAt===rec.createdAt&&(v.editedAt||0)===(rec.editedAt||0));
     showDone(rec,edited);
   }catch(err){
     const c=err&&err.code;
@@ -967,7 +967,7 @@ function buildResults(){
         el('input',{id:'q-to',type:'date','aria-label':'إلى تاريخ',onchange:e=>{F.to=e.target.value;renderLog()}})),
       el('div',{class:'lbl',id:'logCount',style:'margin-bottom:8px'}),
       el('div',{class:'tw',id:'logTbl'})),
-    catalogCard());
+    sheetCard(),catalogCard());
 }
 function renderResults(){
   buildResults();
@@ -979,6 +979,7 @@ function renderResults(){
   if(S.detail){renderDetail();return}
   if(!S.loaded)return;
   $('#catCard').hidden=!S.canEdit;
+  $('#gsCard').hidden=!S.mcp;$('#gsImp').hidden=!S.canEdit;gsShow();
   $('#asOf').textContent=hasData?`${S.visits.length} زيارة مسجلة`:'';
   $('#exp1').disabled=$('#exp2').disabled=!hasData||!S.downloads;
   renderSchedule();renderKpis();renderFailBars();renderBranches();renderRegions();renderLog();
@@ -1059,7 +1060,7 @@ function renderDetail(){
   let delBtn=null;
   if(S.canEdit){delBtn=el('button',{class:'btn danger',type:'button',onclick:async e=>{
     const b=e.currentTarget;if(!b.dataset.armed){b.dataset.armed='1';b.textContent='اضغط مرة أخرى لتأكيد الحذف';setTimeout(()=>{delete b.dataset.armed;b.textContent='حذف الزيارة'},4000);return}
-    try{await S.db.doc('visits/'+r.id).delete();delAssets((r.controls||[]).flatMap(c=>c.photos||[]));S.detail=null;toast('تم حذف الزيارة');renderResults()}catch(_){toast('تعذّر الحذف')}},},'حذف الزيارة')}
+    try{await S.db.doc('visits/'+r.id).delete();gsWaitFor(v=>v.id===r.id,true);delAssets((r.controls||[]).flatMap(c=>c.photos||[]));S.detail=null;toast('تم حذف الزيارة');renderResults()}catch(_){toast('تعذّر الحذف')}},},'حذف الزيارة')}
   const dd=(l,v)=>el('div',null,el('dt',null,l),el('dd',null,v||'—'));
   box.replaceChildren(
     el('div',{class:'tools'},el('button',{class:'btn',type:'button',onclick:()=>{S.detail=null;renderResults()}},'رجوع للنتائج'),
@@ -1102,6 +1103,92 @@ async function exportCsv(kind){
   catch(e){if(!e||e.code!=='declined')toast('تعذّر حفظ الملف')}
 }
 
+/* ---------- Google Sheet (written with the viewer's own Google Sheets connector) ---------- */
+const GS='Google Sheets',GS_ID='1iCREJTNhNkMDD_uYA3JVPjYw0enfoHl7-wDBN-eNyNQ',GS_URL='https://docs.google.com/spreadsheets/d/'+GS_ID+'/edit';
+const T_V="'الزيارات'",T_S="'عينات الأصناف'",T_P="'جدول الزيارات'";
+const gT=v=>{const s=v==null?'':String(v);return /^[=+\-@]/.test(s)?"'"+s:s};
+const gId=v=>{const s=gT(v);return /^\d+$/.test(s)?"'"+s:s};
+function visitRow(r){
+  const C=r.controls||[],b=String(r.branch||''),code=codeOf(b);
+  const name=code?b.replace(/^\s*P?\d{1,4}/i,'').replace(/^[\s\-–—:|]+/,''):b;
+  const notes=C.map((c,i)=>c&&c.note?`البند ${i+1}: ${c.note}`:'').filter(Boolean).join(' | ');
+  return[gId(r.id),r.date||'',code,gT(name),gT(r.region),gT(r.city),gT(r.pharmacist),gId(r.pharmacistId),gT(r.auditor),gT(r.auditType),
+    ...CONTROLS.map((_,i)=>RES_AR[(C[i]||{}).r]||''),gId((C[2]||{}).drsNo),gT((C[2]||{}).cartons),(C[3]||{}).bmDate||'',gT(notes),gT(r.ncrNo),gT(r.ncrSummary),gT(r.reason)];
+}
+const sampleRows=r=>(r.samples||[]).map(x=>[gId(r.id),x.n,x.cat,gId(x.sku),gT(x.name),x.expiry||'',x.f||'',x.g||'',x.h||'']);
+async function gsCall(tool,input){const res=await S.mcp.callTool(GS,tool,Object.assign({spreadsheetId:GS_ID},input),{cache:false});const p=res&&res.payload;return p&&p.content&&typeof p.content==='object'?p.content:p}
+async function gsWrite(tab,last,rows){
+  if(rows.length)await gsCall('update_values',{range:`${tab}!A2:${last}${rows.length+1}`,values:rows});
+  await gsCall('batch_clear_values',{ranges:[`${tab}!A${rows.length+2}:${last}`]});
+}
+function gsErr(e){
+  const c=e&&e.code;
+  return c==='server_not_connected'||c==='selection_required'?'موصل Google Sheets غير مضاف لحسابك. أضفه من إعدادات Claude ← الموصلات ثم اضغط «مزامنة الآن».'
+    :c==='needs_reauth'?'انتهى ربط Google Sheets. أعد ربطه من إعدادات Claude ← الموصلات.'
+    :c==='not_in_manifest'||c==='approval_required'||c==='consent_required'?'لم يُسمح للصفحة باستخدام Google Sheets. اضغط «مزامنة الآن» ووافق على الطلب.'
+    :c==='blocked_by_policy'?'سياسة مؤسستك تمنع استخدام Google Sheets من هذه الصفحة.'
+    :c==='tool_error'?'رفض Google Sheets الكتابة. تأكد أن حسابك يملك صلاحية تعديل الشيت.'
+    :'تعذّرت المزامنة مع الشيت. حاول مرة أخرى.';
+}
+function gsShow(){
+  const t=document.getElementById('gsSt'),b=document.getElementById('gsSync');if(!t)return;
+  b.disabled=S.gsBusy;t.className='lbl';
+  t.textContent=S.gsBusy?'جارٍ المزامنة…':S.gsErr?S.gsErr:S.gsAt?'آخر مزامنة: '+fmtTs(S.gsAt):'لم تتم مزامنة من هذا الجهاز بعد.';
+  if(S.gsErr&&!S.gsBusy)t.style.color='var(--fail,#b42318)';else t.style.color='';
+}
+async function syncSheet(manual){
+  if(!S.mcp||!S.loaded)return;
+  if(S.gsBusy){S.gsAgain=true;return}
+  S.gsBusy=true;S.gsErr='';gsShow();
+  try{
+    const vs=[...S.visits].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
+    await gsWrite(T_V,'Y',vs.map(visitRow));
+    await gsWrite(T_S,'I',vs.flatMap(sampleRows));
+    S.gsAt=Date.now();if(manual||S.view==='new')toast('تمت المزامنة مع Google Sheet');
+  }catch(e){S.gsErr=gsErr(e);if(!manual)toast(S.gsErr)}
+  finally{S.gsBusy=false;gsShow();if(S.gsAgain){S.gsAgain=false;syncSheet()}}
+}
+function normSheetDate(v){
+  const s=normDigits(v);let m=/^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);if(m)return m[1]+'-'+pad(+m[2])+'-'+pad(+m[3]);
+  m=/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/.exec(s);return m?m[3]+'-'+pad(+m[2])+'-'+pad(+m[1]):'';
+}
+function parsePharm(v){
+  return String(v||'').split(/\n|;|؛/).map(x=>{const m=/^(.*?)[:：]\s*([0-9٠-٩۰-۹]+)\s*$/.exec(x.trim());return m&&m[1].trim()?{n:m[1].trim(),id:normDigits(m[2])}:null}).filter(Boolean);
+}
+async function importSchedule(e){
+  const b=e.currentTarget;if(!S.mcp||!S.db||!S.canEdit)return;
+  if(!b.dataset.a){b.dataset.a='1';b.textContent='اضغط مرة أخرى: سيحل جدول الشيت محل جدول الصفحة';setTimeout(()=>{delete b.dataset.a;b.textContent='استيراد جدول الزيارات من الشيت'},5000);return}
+  delete b.dataset.a;b.disabled=true;b.textContent='جارٍ الاستيراد…';
+  try{
+    const p=await gsCall('get_values',{range:`${T_P}!A2:F1000`});
+    const docs={};let n=0,bad=0;
+    let dup=0;
+    ((p&&p.values)||[]).forEach(row=>{const code=codeOf(row[0]);if(!code){if(String(row[0]||'').trim())bad++;return}
+      if(docs[code])dup++;
+      const date=normSheetDate(row[4]);if(!date)bad++;
+      docs[code]={code,n:++n,city:String(row[1]||'').trim(),region:String(row[2]||'').trim(),inspector:String(row[3]||'').trim(),date,pharmacists:parsePharm(row[5])}});
+    const codes=Object.keys(docs);
+    if(!codes.length){toast('لم يُعثر على صفوف صالحة في تبويب «جدول الزيارات».');return}
+    for(const c of codes)await S.db.doc('schedule/'+c).set(docs[c]);
+    for(const c of Object.keys(S.sched))if(!docs[c])await S.db.doc('schedule/'+c).delete();
+    toast(`تم استيراد ${codes.length} فرعاً من الشيت`+(bad?` · ${bad} صف بتاريخ أو كود غير صالح`:'')+(dup?` · ${dup} كود مكرر (اعتُمد آخر صف)`:''));
+  }catch(err){toast(err&&err.code&&!/^(invalid_argument|permission_denied)$/.test(err.code)?gsErr(err):'تعذّر الاستيراد. حاول مرة أخرى.')}
+  finally{b.disabled=false;b.textContent='استيراد جدول الزيارات من الشيت'}
+}
+/* sync once the page's own copy of the visits shows the write just made */
+function gsWaitFor(match,gone){S.gsWait={match,gone};gsCheck()}
+function gsCheck(){const w=S.gsWait;if(!w||!S.mcp)return;if(S.visits.some(w.match)!==!w.gone)return;S.gsWait=null;syncSheet()}
+function sheetCard(){
+  return el('div',{class:'card',id:'gsCard',hidden:true},
+    el('h2',null,'Google Sheet',el('small',null,'قاعدة البيانات')),
+    el('p',{class:'hint',style:'margin:0 0 10px'},'تُنسخ الزيارات وعينات الأصناف إلى الشيت تلقائياً بعد كل حفظ أو حذف، عبر موصل Google Sheets في حساب من يستخدم الصفحة، ويلزم أن يملك حسابه صلاحية تعديل الشيت. «مزامنة الآن» يعيد كتابة التبويبين بالكامل من سجلات الصفحة.'),
+    el('div',{style:'display:flex;gap:8px;flex-wrap:wrap;align-items:center'},
+      el('button',{class:'btn primary',type:'button',id:'gsSync',onclick:()=>syncSheet(true)},'مزامنة الآن'),
+      el('button',{class:'btn',type:'button',id:'gsImp',hidden:true,onclick:importSchedule},'استيراد جدول الزيارات من الشيت'),
+      el('a',{class:'btn',href:GS_URL,target:'_blank',rel:'noopener'},'فتح الشيت ↗')),
+    el('p',{class:'lbl',id:'gsSt',role:'status',style:'margin:10px 0 0'}));
+}
+
 /* ---------- access banner ---------- */
 function refreshAccess(){
   const b=$('#banner');let t='';
@@ -1134,8 +1221,8 @@ $('#res-status').hidden=false;refreshAccess();
 
 (async function init(){
   const use=n=>window.claude&&window.claude.use?window.claude.use(n).catch(()=>null):Promise.resolve(null);
-  const [db,user,dl,as]=await Promise.all([use('db'),use('user'),use('downloads'),use('assets')]);
-  S.db=db;S.downloads=dl;S.assets=as;refreshPhotoUi();
+  const [db,user,dl,as,mcp]=await Promise.all([use('db'),use('user'),use('downloads'),use('assets'),use('mcp')]);
+  S.db=db;S.mcp=mcp;S.downloads=dl;S.assets=as;refreshPhotoUi();
   if(user){
     try{S.uid=await user.id()}catch(_){}
     try{S.canWrite=await user.can('data.write')}catch(_){}
@@ -1156,6 +1243,7 @@ $('#res-status').hidden=false;refreshAccess();
   db.collection('visits').orderBy('createdAt','desc').limit(1000).onSnapshot(snap=>{
     clearTimeout(timer);S.statusMsg='';
     S.visits=snap.docs.map(d=>Object.assign({id:d.id},d.data()));S.loaded=true;
+    gsCheck();
     if(S.view==='results')renderResults();
   },err=>{clearTimeout(timer);S.loaded=true;S.statusMsg=err&&err.code==='revoked'?'انتهت صلاحية الوصول لهذه الصفحة.':'تعذّر تحميل الزيارات.';renderResults()});
 })();
