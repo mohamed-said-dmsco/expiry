@@ -218,6 +218,14 @@ tbody tr:nth-child(even){background:var(--surface-2)}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .msg{color:var(--fail);font-weight:600;margin:0 0 8px}
 .msg.warn{color:var(--gold-ink)}
+.msg.ok{color:var(--pass)}
+input[type=email],input[type=password],input[type=search]{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:9px 12px;min-height:42px;color:var(--ink)}
+.authf{max-width:360px;margin:14px auto 0;text-align:right;display:grid;gap:12px}
+.authf label{display:grid;gap:4px}
+.authf .btn{width:100%;justify-content:center}
+.alinks{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.linkb{background:none;border:0;padding:4px 0;color:var(--head);text-decoration:underline;cursor:pointer;font:inherit;font-size:14px}
+.acct{display:flex;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 10px;font-size:13px;color:var(--muted)}
 
 .done{text-align:center;padding:34px 20px}
 .done h2{justify-content:center}
@@ -264,6 +272,7 @@ tbody tr:nth-child(even){background:var(--surface-2)}
   </header>
 
   <main class="wrap">
+    <div id="acct" class="acct" hidden></div>
     <nav class="tabs" role="tablist" aria-label="أقسام الصفحة">
       <button role="tab" id="tab-new" aria-selected="true" data-v="new">تسجيل زيارة</button>
       <button role="tab" id="tab-results" aria-selected="false" data-v="results">النتائج</button>
@@ -566,7 +575,7 @@ async function addPhoto(i,file){
 function renderThumbs(i){
   const g=document.getElementById('ph'+i);if(!g)return;const list=S.photos[i]||[];
   g.replaceChildren(list.map(p=>el('div',{class:'thumb'},
-    el('img',{src:p.url,alt:'صورة دليل للبند '+(i+1)}),
+    el('img',{src:p.url||null,'data-ph':S.sb&&!p.url?p.id:null,alt:'صورة دليل للبند '+(i+1)}),
     el('button',{type:'button','aria-label':'حذف الصورة',onclick:async()=>{
       const k=list.indexOf(p);if(k>=0)list.splice(k,1);renderThumbs(i);phStatus(i,list.length?`${list.length} من ${MAXP} صور`:'');
       markDirty();
@@ -576,6 +585,7 @@ function renderThumbs(i){
       if(S.editId&&a<0){if(!S.editRemoved.includes(p.id))S.editRemoved.push(p.id);return}
       if(a>=0)S.editAdded.splice(a,1);
       if(S.assets){try{await S.assets.delete(p.id)}catch(_){}}}},'×'))));
+  hydratePhotos(g);
 }
 function delAssets(ids){if(S.assets)ids.forEach(id=>{S.assets.delete(id).catch(()=>{})})}
 /* drop photos nothing saved refers to: all of a new visit's, or those added during an edit */
@@ -685,7 +695,7 @@ function restoreDraft(d){
   S.manual=Object.assign({},d.manual);
   S.photos={};
   Object.entries(d.photos||{}).forEach(([i,ids])=>{const k=+i;if(!CONTROLS[k]||!Array.isArray(ids))return;
-    S.photos[k]=ids.filter(id=>typeof id==='string').slice(0,MAXP).map(id=>({id,url:'/_blob/'+id}));renderThumbs(k);phStatus(k,`${S.photos[k].length} من ${MAXP} صور`)});
+    S.photos[k]=ids.filter(id=>typeof id==='string').slice(0,MAXP).map(id=>({id,url:photoUrl(id)}));renderThumbs(k);phStatus(k,`${S.photos[k].length} من ${MAXP} صور`)});
   ['sg-ph','sg-qc'].forEach(k=>{if(d.sig&&d.sig[k]&&S.sigLoad[k])S.sigLoad[k](d.sig[k])});
   S.sigDirty=Object.assign({},d.sigDirty);
   S.editAdded=Array.isArray(d.editAdded)?d.editAdded.slice():[];S.editRemoved=Array.isArray(d.editRemoved)?d.editRemoved.slice():[];
@@ -785,7 +795,7 @@ function fillForm(r){
   (r.controls||[]).forEach((c,i)=>{
     if(c.r){const x=document.querySelector(`input[name="c${i}"][value="${c.r}"]`);if(x)x.checked=true}
     set('n'+i,c.note);(CONTROLS[i]&&CONTROLS[i].extra||[]).forEach(x=>set(`x${i}-${x.k}`,c[x.k]));
-    if(c.photos&&c.photos.length){S.photos[i]=c.photos.map(id=>({id,url:'/_blob/'+id}));renderThumbs(i);phStatus(i,`${c.photos.length} من ${MAXP} صور`)}
+    if(c.photos&&c.photos.length){S.photos[i]=c.photos.map(id=>({id,url:photoUrl(id)}));renderThumbs(i);phStatus(i,`${c.photos.length} من ${MAXP} صور`)}
   });
   (r.samples||[]).forEach(s=>{const i=(+s.n||0)-1;if(i<0||i>19)return;
     set(`s${i}-sku`,s.sku);set(`s${i}-name`,s.name);set(`s${i}-exp`,s.expiry);set(`s${i}-f`,s.f);set(`s${i}-g`,s.g);set(`s${i}-h`,s.h);
@@ -880,7 +890,7 @@ function photoPages(r){
   const pages=[];
   for(let a=0;a<items.length;a+=6){
     const pg=sheetBase('صور الأدلة المرفقة','PD-12.2 – Section 6.8 · Evidence Photos');
-    pg.append(el('div',{class:'sh-ph'},...items.slice(a,a+6).map(it=>el('figure',null,el('div',{class:'im'},el('img',{alt:'',src:'/_blob/'+it.id})),el('figcaption',null,`بند ${it.i+1} · ${(CONTROLS[it.i]||{}).short||''} · صورة ${it.k+1}`)))));
+    pg.append(el('div',{class:'sh-ph'},...items.slice(a,a+6).map(it=>el('figure',null,el('div',{class:'im'},el('img',{crossorigin:S.sb?'anonymous':null,alt:'',src:photoUrl(it.id)||null,'data-ph':S.sb?it.id:null})),el('figcaption',null,`بند ${it.i+1} · ${(CONTROLS[it.i]||{}).short||''} · صورة ${it.k+1}`)))));
     pages.push(pg);
   }
   return pages;
@@ -903,7 +913,7 @@ async function downloadReports(list,name){
       $('#ovlTxt').textContent=list.length>1?`جارٍ تجهيز التقارير… ${v+1} من ${list.length}`:'جارٍ تجهيز التقرير…';
       const pages=buildSheets(list[v]);root.replaceChildren(...pages);
       if(document.fonts&&document.fonts.ready)await document.fonts.ready;
-      await waitImages(root);
+      await hydratePhotos(root);await waitImages(root);
       for(let k=0;k<pages.length;k++){
         const cv=await window.html2canvas(pages[k],{scale:2,backgroundColor:'#ffffff',useCORS:true,logging:false,scrollX:0,scrollY:0,windowWidth:1123});
         if(!first)pdf.addPage('a4','landscape');first=false;
@@ -1087,7 +1097,7 @@ function renderDetail(){
         const extra=[];if(c.drsNo)extra.push('رقم آخر أمر إرجاع DRS: '+c.drsNo);if(c.cartons)extra.push('الكراتين المتراكمة: '+c.cartons);if(c.bmDate)extra.push('آخر تحديث في BM: '+fmtDate(c.bmDate));
         return el('div',{class:'dctl'},el('div',{class:'no'},String(i+1)),el('div',null,el('b',null,CONTROLS[i]?CONTROLS[i].obj:''),el('div',{class:'ref'},CONTROLS[i]?CONTROLS[i].ref:'')),chip(c.r==='pass'?'pass':c.r==='fail'?'fail':'na',RES_AR[c.r]||'—'),
           (extra.length||c.note)?el('div',{class:'note'},[...extra,c.note].filter(Boolean).join(' · ')):null,
-          c.photos&&c.photos.length?el('div',{class:'dthumbs'},c.photos.map(id=>el('a',{href:'/_blob/'+id,target:'_blank',rel:'noopener'},el('img',{src:'/_blob/'+id,alt:'صورة دليل للبند '+(i+1),loading:'lazy',onerror:e=>{e.target.replaceWith(el('span',{class:'noimg'},'الصورة غير متاحة'))}})))):null)})),
+          c.photos&&c.photos.length?el('div',{class:'dthumbs'},c.photos.map(id=>el('a',{href:photoUrl(id)||null,'data-ph':S.sb?id:null,target:'_blank',rel:'noopener'},el('img',{src:photoUrl(id)||null,'data-ph':S.sb?id:null,alt:'صورة دليل للبند '+(i+1),loading:'lazy',onerror:e=>{e.target.replaceWith(el('span',{class:'noimg'},'الصورة غير متاحة'))}})))):null)})),
     el('div',{class:'card'},el('h2',null,'عينة الأصناف',el('small',null,`${r.sPass||0} Pass / ${r.sFail||0} Fail`)),
       el('div',{class:'tw'},el('table',null,
         el('thead',null,el('tr',null,['م','التصنيف','كود الصنف','اسم الصنف','الصلاحية','< شهرين','≤ سنة','في BM','النتيجة'].map(t=>el('th',null,t)))),
@@ -1097,6 +1107,7 @@ function renderDetail(){
         dd('الصيدلي المسؤول',(r.sign&&r.sign.ph?r.sign.ph:'')+(r.sign&&r.sign.phDate?' · '+fmtDate(r.sign.phDate):'')+(r.sign&&r.sign.phSig?' · موقّع إلكترونياً':'')),
         dd('مراقب الجودة',(r.sign&&r.sign.qc?r.sign.qc:'')+(r.sign&&r.sign.qcDate?' · '+fmtDate(r.sign.qcDate):'')+(r.sign&&r.sign.qcSig?' · موقّع إلكترونياً':'')),
         dd('التدقيق الداخلي',(r.sign&&r.sign.ia?r.sign.ia:'')+(r.sign&&r.sign.iaDate?' · '+fmtDate(r.sign.iaDate):'')))));
+  hydratePhotos(box);
 }
 
 /* ---------- CSV export ---------- */
@@ -1206,9 +1217,9 @@ function sheetCard(){
 /* ---------- access banner ---------- */
 function refreshAccess(){
   const b=$('#banner');let t='';
-  if(S.ready&&!S.db)t='لا يمكن الوصول إلى قاعدة البيانات من هذا العرض. افتح الصفحة بحسابك المسجّل لتسجيل الزيارات وعرض النتائج.';
+  if(S.ready&&!S.db&&!S.authNeeded&&!S.recovery)t=S.sbErr?'تعذّر الاتصال بقاعدة البيانات. تحقق من الاتصال بالإنترنت ثم أعد تحميل الصفحة.':'لا يمكن الوصول إلى قاعدة البيانات من هذا العرض. افتح الصفحة بحسابك المسجّل لتسجيل الزيارات وعرض النتائج.';
   b.hidden=!t;b.textContent=t;
-  S.role=accessRole();
+  S.role=accessRole();renderAcct();
   const gated=isGated();renderGate();
   $('.tabs').hidden=gated;
   $('#tab-new').hidden=!canRecord();$('#tab-users').hidden=!S.canEdit;
@@ -1224,9 +1235,10 @@ function refreshAccess(){
    unique login here. Owner and editors are admins. Everyone else needs an
    admin's approval and gets a role: supervisor, auditor or viewer. */
 const ROLES={supervisor:'مشرف',auditor:'مراقب ميداني',viewer:'مشاهد'};
-const ROLE_HINT={supervisor:'يسجل ويعدل كل الزيارات',auditor:'يسجل الزيارات ويعدل زياراته فقط',viewer:'يعرض النتائج والتقارير فقط'};
+const ROLE_HINT={supervisor:'يسجل ويعدل كل الزيارات',auditor:'يسجل الزيارات ويعدل زياراته فقط',viewer:'يعرض النتائج والتقارير فقط',admin:'كل الصلاحيات وإدارة المستخدمين'};
 function accessRole(){
   if(!S.ready)return 'loading';
+  if(S.sb&&(S.authNeeded||S.recovery))return 'auth';
   if(!S.db)return null;
   if(S.canEdit)return 'admin';
   if(!S.uid)return 'noid';
@@ -1236,25 +1248,37 @@ function accessRole(){
   if(m.status==='blocked')return 'blocked';
   return ROLES[m.role]?m.role:'viewer';
 }
-const isGated=()=>['loading','noid','pending','blocked'].includes(S.role);
+const isGated=()=>['loading','noid','pending','blocked','auth'].includes(S.role);
 const canRecord=()=>!!S.db&&S.canWrite!==false&&['admin','supervisor','auditor'].includes(S.role);
 const canEditVisit=r=>!!r&&canRecord()&&(S.role!=='auditor'||(!!S.uid&&r.createdBy===S.uid));
 function renderGate(){
-  const g=$('#gate'),r=S.role;g.hidden=!isGated();if(g.hidden)return;
+  const g=$('#gate'),r=S.role;g.hidden=!isGated();if(g.hidden){g.dataset.k='';return}
+  if(r==='auth'){const k='auth:'+(S.recovery?'recovery':S.authMode||'login')+':'+(S.authNote||'');
+    if(g.dataset.k!==k){g.dataset.k=k;g.replaceChildren(...authForm())}return}
+  g.dataset.k='';
+  if(S.sb&&r==='pending'&&S.myStatus==='removed'){
+    g.replaceChildren(el('h2',null,'حسابك غير مضاف للأعضاء'),el('p',{class:'hint'},'لم تتم الموافقة على طلبك أو أُزيل حسابك من الأعضاء. يمكنك إرسال طلب انضمام جديد.'),
+      el('div',{style:'display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px'},
+        el('button',{class:'btn primary',type:'button',onclick:async e=>{e.currentTarget.disabled=true;try{const {error}=await S.sb.rpc('request_access');if(error)throw error;S.myStatus='pending';toast('تم إرسال الطلب');refreshAccess()}catch(_){toast('تعذّر إرسال الطلب')}}},'إرسال طلب انضمام'),
+        signOutBtn()));
+    return;
+  }
   const T={loading:['جارٍ التحقق من صلاحية حسابك…',''],
     noid:['تعذّر التعرف على حسابك','لا تظهر هوية حسابك في هذه الصفحة. اطلب من المسؤول دعوتك بالاسم من قائمة المشاركة، ثم افتح الصفحة وأنت مسجل الدخول.'],
     pending:S.canWrite===false?['حسابك غير مضاف بعد','صلاحيتك في المشاركة «مشاهد»، فلا يمكن إرسال طلب انضمام تلقائي. اطلب من المسؤول إضافتك من صفحة «المستخدمين». ستفتح الصفحة تلقائياً بعد الإضافة.']
       :['طلبك بانتظار موافقة المسؤول','تم إرسال طلب الانضمام باسم حسابك. ستفتح الصفحة تلقائياً بعد الموافقة، دون الحاجة لإعادة التحميل.'],
     blocked:['تم إيقاف حسابك','لا يمكنك استخدام هذه الصفحة حالياً. تواصل مع المسؤول.']}[r];
+  if(S.sb&&r==='pending')T[1]='سجّلت حسابك بنجاح. يراجع المسؤول طلبك ويحدد دورك، وستفتح الصفحة تلقائياً بعد الموافقة.';
   g.replaceChildren(el('h2',null,T[0]),T[1]?el('p',{class:'hint'},T[1]):null,
-    r==='pending'&&S.meName?el('p',{class:'lbl',style:'margin-top:12px'},'الحساب: '+S.meName):null);
+    r==='pending'&&S.meName?el('p',{class:'lbl',style:'margin-top:12px'},'الحساب: '+S.meName+(S.meEmail&&S.meEmail!==S.meName?' · '+S.meEmail:'')):null,
+    S.sb&&(r==='pending'||r==='blocked')?el('div',{style:'margin-top:12px'},signOutBtn()):null);
 }
 function prefillAuditor(){
   const m=S.uid&&S.members[S.uid],a=document.getElementById('f-auditor');
   if(m&&m.inspector&&a&&!a.value&&!S.editId)a.value=m.inspector;
 }
 async function ensureRequest(){
-  if(!S.db||!S.uid||S.canEdit||S.canWrite===false||S.members[S.uid]||S.reqSent)return;S.reqSent=true;
+  if(S.sb||!S.db||!S.uid||S.canEdit||S.canWrite===false||S.members[S.uid]||S.reqSent)return;S.reqSent=true;
   try{const r=S.db.doc('requests/'+S.uid);const g=await r.get();if(!g.exists)await r.set({at:Date.now()})}catch(_){S.reqSent=false}
 }
 let usersTok=0;
@@ -1265,7 +1289,7 @@ async function renderUsers(){
   const ps=S.user?await S.user.profiles([...new Set([...mids,...rids])]):{};
   if(tok!==usersTok)return;
   const P=id=>ps[id]||{name:'',avatarUrl:''};
-  const who=id=>{const p=P(id);return el('span',{class:'who'},p.avatarUrl?el('img',{class:'uav',src:p.avatarUrl,alt:''}):null,(p.name||'مستخدم غير معروف')+(id===S.uid?' (أنت)':''),p.guest?el('span',{class:'lbl'},' · ضيف من خارج المؤسسة'):null)};
+  const who=id=>{const p=P(id);return el('span',{class:'who'},p.avatarUrl?el('img',{class:'uav',src:p.avatarUrl,alt:''}):null,(p.name||'مستخدم غير معروف')+(id===S.uid?' (أنت)':''),p.guest?el('span',{class:'lbl'},' · ضيف من خارج المؤسسة'):null,p.email&&p.email!==p.name?el('span',{class:'lbl'},' · '+p.email):null)};
   const roleSel=(v,id)=>el('select',{id,'aria-label':'الدور'},Object.keys(ROLES).map(k=>el('option',{value:k,title:ROLE_HINT[k],selected:k===v?true:null},ROLES[k])));
   const insp=(v,id)=>el('input',{type:'text',id,value:v||'',list:'qcList',placeholder:'اسم المراقب في الجدول','aria-label':'اسم المراقب في الجدول'});
   const by=id=>S.visits.filter(v=>v.createdBy===id);
@@ -1277,16 +1301,18 @@ async function renderUsers(){
         el('button',{class:'btn primary sm',type:'button',onclick:()=>approve(id,rs.value,ins.value.trim())},'موافقة'),
         el('button',{class:'btn danger sm',type:'button',onclick:async e=>{const b=e.currentTarget;if(!b.dataset.a){b.dataset.a='1';b.textContent='تأكيد الرفض';return}
           try{await S.db.doc('requests/'+id).delete();toast('تم رفض الطلب')}catch(_){toast('تعذّر الرفض')}}},'رفض'));
-    }):el('p',{class:'hint',style:'margin:0'},'لا توجد طلبات جديدة. يظهر هنا كل من يفتح الصفحة لأول مرة.'));
+    }):el('p',{class:'hint',style:'margin:0'},S.sb?'لا توجد طلبات جديدة. يظهر هنا كل من ينشئ حساباً جديداً.':'لا توجد طلبات جديدة. يظهر هنا كل من يفتح الصفحة لأول مرة.'));
   // direct add
   const q=el('input',{type:'search',id:'u-q',placeholder:'ابحث باسم الزميل أو بريده','aria-label':'بحث عن زميل',style:'max-width:320px'});
   const hits=el('div',{id:'u-hits'});
   const doSearch=async()=>{const t=q.value;const list=S.user?await S.user.search(t):[];if(q.value!==t)return;
     hits.replaceChildren(list.filter(h=>!S.members[h.id]).map(h=>{const rs=roleSel('auditor','sh-r-'+h.id);
-      return el('div',{class:'urow'},el('span',{class:'who'},el('img',{class:'uav',src:h.avatarUrl,alt:''}),h.name),rs,
+      return el('div',{class:'urow'},el('span',{class:'who'},h.avatarUrl?el('img',{class:'uav',src:h.avatarUrl,alt:''}):null,h.name),rs,
         el('button',{class:'btn primary sm',type:'button',onclick:()=>approve(h.id,rs.value,'')},'إضافة'))}))};
   q.addEventListener('input',doSearch);q.addEventListener('focus',doSearch);
-  const addCard=el('div',{class:'card'},el('h2',null,'إضافة عضو مباشرة',el('small',null,'قبل أن يفتح الصفحة')),
+  const addCard=S.sb?el('div',{class:'card'},el('h2',null,'إعادة إضافة حساب',el('small',null,'مرفوض أو مُزال سابقاً')),
+    el('p',{class:'hint',style:'margin:0 0 10px'},'ابحث بالاسم أو البريد بين الحسابات المسجلة. يجب أن ينشئ الزميل حسابه أولاً من صفحة الدخول.'),q,hits)
+    :el('div',{class:'card'},el('h2',null,'إضافة عضو مباشرة',el('small',null,'قبل أن يفتح الصفحة')),
     el('p',{class:'hint',style:'margin:0 0 10px'},'البحث يشمل زملاءك في المؤسسة فقط. الإضافة هنا تمنح الدور داخل الصفحة؛ ولا تغني عن مشاركة الصفحة معه من زر «مشاركة».'),q,hits);
   // members table
   const rows=mids.map(id=>({id,m:S.members[id],vs:by(id)})).sort((a,b)=>(P(a.id).name||'').localeCompare(P(b.id).name||'','ar'));
@@ -1295,7 +1321,7 @@ async function renderUsers(){
     rows.length?el('div',{class:'tw'},el('table',null,
       el('thead',null,el('tr',null,['العضو','الدور','اسم المراقب في الجدول','الحالة','الزيارات','آخر زيارة',''].map(t=>el('th',null,t)))),
       el('tbody',null,rows.map(({id,m,vs})=>{
-        const rs=roleSel(m.role,'m-r-'+id),ins=insp(m.inspector,'m-i-'+id);
+        const rs=roleSel(m.role,'m-r-'+id),ins=insp(m.inspector,'m-i-'+id),me=id===S.uid;if(me)rs.disabled=true;
         rs.addEventListener('change',()=>upd(id,{role:rs.value}));ins.addEventListener('change',()=>upd(id,{inspector:ins.value.trim()}));
         const blocked=m.status==='blocked';
         const last=vs.map(v=>v.date||'').sort().pop();
@@ -1303,11 +1329,18 @@ async function renderUsers(){
           el('td',null,blocked?chip('fail','موقوف'):chip('pass','نشط')),
           el('td',{class:'num'},String(vs.length)),el('td',null,last?fmtDate(last):'—'),
           el('td',null,el('div',{style:'display:flex;gap:6px'},
-            el('button',{class:'btn sm',type:'button',onclick:()=>upd(id,{status:blocked?'active':'blocked'})},blocked?'تفعيل':'إيقاف'),
-            el('button',{class:'btn danger sm',type:'button',onclick:async e=>{const b=e.currentTarget;if(!b.dataset.a){b.dataset.a='1';b.textContent='تأكيد الإزالة';setTimeout(()=>{delete b.dataset.a;b.textContent='إزالة'},4000);return}
+            el('button',{class:'btn sm',type:'button',disabled:me,onclick:()=>upd(id,{status:blocked?'active':'blocked'})},blocked?'تفعيل':'إيقاف'),
+            el('button',{class:'btn danger sm',type:'button',disabled:me,onclick:async e=>{const b=e.currentTarget;if(!b.dataset.a){b.dataset.a='1';b.textContent='تأكيد الإزالة';setTimeout(()=>{delete b.dataset.a;b.textContent='إزالة'},4000);return}
               try{await S.db.doc('members/'+id).delete();toast('تمت إزالة العضو')}catch(_){toast('تعذّرت الإزالة')}}},'إزالة'))));
       })))):el('p',{class:'hint',style:'margin:0'},'لا يوجد أعضاء بعد.'));
-  const helpCard=el('div',{class:'card'},el('h2',null,'كيف تضيف عضواً',el('small',null,'تسجيل دخول خاص بكل عضو')),
+  const helpCard=S.sb?el('div',{class:'card'},el('h2',null,'كيف تضيف عضواً',el('small',null,'تسجيل دخول خاص بكل عضو')),
+    el('ol',{class:'steps'},
+      el('li',null,'أرسل رابط الصفحة للزميل.'),
+      el('li',null,'ينشئ حساباً ببريده وكلمة مرور خاصة به، ويؤكد بريده من الرسالة التي تصله. هذا البريد هو هويته الفريدة هنا.'),
+      el('li',null,'يظهر طلبه في «طلبات الانضمام» فتختار دوره وتوافق. حتى الموافقة لا يرى أي بيانات.'),
+      el('li',null,'«إيقاف» يغلق الصفحة أمام العضو فوراً. «إزالة» تلغي عضويته، ويمكنه بعدها إرسال طلب جديد تراجعه أنت.')),
+    el('p',{class:'hint'},'دور «مسؤول» يدير المستخدمين ويحذف الزيارات ويصحح الكتالوج. لا يمكنك تغيير دورك أو إيقاف حسابك بنفسك.'))
+    :el('div',{class:'card'},el('h2',null,'كيف تضيف عضواً',el('small',null,'تسجيل دخول خاص بكل عضو')),
     el('ol',{class:'steps'},
       el('li',null,'شارك الصفحة مع الزميل بالاسم من زر «مشاركة» في Claude بصلاحية «مساهم» (Contributor). من يُشارَك بصلاحية «مشاهد» (Viewer) لا يستطيع إرسال طلب انضمام، فأضفه من «إضافة عضو مباشرة»؛ وهذا الأضمن لمن يعرض النتائج فقط لأنه يمنع أي كتابة على مستوى Claude نفسه.'),
       el('li',null,'يفتح الزميل الصفحة وهو مسجل الدخول بحسابه في Claude؛ هذا الحساب هو هويته الفريدة هنا، ولا توجد كلمات مرور خاصة بالصفحة.'),
@@ -1322,6 +1355,213 @@ async function approve(id,role,inspector){
 }
 async function upd(id,patch){try{await S.db.doc('members/'+id).update(Object.assign(patch,{updatedAt:Date.now(),updatedBy:S.uid||null}));toast('تم الحفظ')}catch(_){toast('تعذّر الحفظ')}}
 
+/* ---------- Supabase backend (the GitHub Pages copy) ----------
+   Outside Claude the page keeps its data and photos in Supabase. Each member
+   signs up with their own email and password; an admin approves them and picks
+   their role. The shims below give the rest of the page the same db / user /
+   assets / downloads interface it uses inside Claude. Who may read or write
+   what is enforced in the database by row-level security, not here. */
+const SB_URL='https://rsmgtxihdxcxbznbwrwv.supabase.co',SB_KEY='sb_publishable_S6Y6zX6FSq5d7VtscIEWGA_99mp1WnB';
+const LIB_SB='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js';
+/* links in sign-up and password e-mails come back with the session (or an error) in the
+   address; keep it before the page's own navigation rewrites the hash, then drop it */
+const INIT_HASH=location.hash,INIT_SEARCH=location.search;
+if(/(^|[#&?])(access_token|error)=/.test(INIT_HASH+INIT_SEARCH))try{history.replaceState(null,'',location.pathname)}catch(_){}
+const sbE=code=>Object.assign(new Error(code),{code});
+const sbTab=c=>c==='members'||c==='requests'?'profiles':c;
+const PROF_COLS='id,email,full_name,role,status,inspector,requested_at';
+function sbRows(coll,rows){
+  if(coll==='members')return rows.filter(r=>r.status==='active'||r.status==='blocked').map(r=>({id:r.id,data:{role:r.role,status:r.status,inspector:r.inspector||'',name:r.full_name||'',email:r.email||''}}));
+  if(coll==='requests')return rows.filter(r=>r.status==='pending').map(r=>({id:r.id,data:{at:Date.parse(r.requested_at)||0,name:r.full_name||'',email:r.email||''}}));
+  return rows.map(r=>({id:r.id,data:r.data||{}}));
+}
+async function sbFetch(coll,lim,id){
+  const t=sbTab(coll);let q=S.sb.from(t).select(t==='profiles'?PROF_COLS:'id,data');
+  if(id!=null)q=q.eq('id',id);
+  else{if(coll==='members')q=q.in('status',['active','blocked']);if(coll==='requests')q=q.eq('status','pending');
+    if(coll==='visits')q=q.order('created_at',{ascending:false});q=q.limit(lim||1000)}
+  const {data,error}=await q;if(error)throw error;return sbRows(coll,data||[]);
+}
+/* live updates: realtime changes, a slow poll as a fallback, and a refetch when the tab comes back */
+const sbW={},sbCh={};
+function sbChanged(t){(sbW[t]||[]).forEach(f=>f())}
+function sbWatch(t,f){
+  (sbW[t]=sbW[t]||[]).push(f);
+  if(!sbCh[t])try{sbCh[t]=S.sb.channel('rt-'+t).on('postgres_changes',{event:'*',schema:'public',table:t},()=>sbChanged(t)).subscribe()}catch(_){sbCh[t]=true}
+}
+function sbAll(){Object.keys(sbW).forEach(sbChanged)}
+const sbSnap=l=>({size:l.length,docs:l.map(d=>({id:d.id,data:()=>d.data}))});
+function sbColl(coll){
+  const o={lim:1000,limit(n){o.lim=n;return o},orderBy(){return o},
+    async add(data){const t=sbTab(coll);const {data:r,error}=await S.sb.from(t).insert(t==='visits'?{data,created_by:S.uid}:{data}).select('id').single();if(error)throw error;sbChanged(t);return{id:r.id}},
+    onSnapshot(cb,err){
+      let alive=true,ok=false,busy=false,again=false,tm=null;
+      const run=async()=>{if(busy){again=true;return}busy=true;
+        try{const l=await sbFetch(coll,o.lim);if(alive){ok=true;cb(sbSnap(l))}}catch(e){if(alive&&!ok&&err)err(e)}
+        finally{busy=false;if(again){again=false;run()}}};
+      sbWatch(sbTab(coll),()=>{clearTimeout(tm);tm=setTimeout(run,250)});run();
+      return()=>{alive=false};
+    }};
+  return o;
+}
+async function sbProf(id,q,only){
+  q.updated_at=new Date().toISOString();q.updated_by=S.uid;
+  let r=S.sb.from('profiles').update(q).eq('id',id);if(only)r=r.in('status',only);
+  const {data,error}=await r.select('id');if(error)throw error;if(!data||!data.length)throw sbE('permission_denied');
+}
+function sbDoc(path){
+  const k=path.indexOf('/'),coll=path.slice(0,k),id=path.slice(k+1),t=sbTab(coll);
+  const d={
+    async get(){const l=await sbFetch(coll,1,id);const x=l[0];return{id,exists:!!x,data:()=>x?x.data:undefined}},
+    async set(v){
+      if(coll==='requests'){const {error}=await S.sb.rpc('request_access');if(error)throw error}
+      else if(coll==='members')await sbProf(id,{role:v.role,status:v.status||'active',inspector:v.inspector||'',approved_at:new Date().toISOString(),approved_by:S.uid});
+      else{
+        const now=new Date().toISOString(),up={data:v};
+        if(t==='visits'){up.updated_at=now;up.updated_by=S.uid}else if(t==='schedule')up.updated_at=now;
+        const {data,error}=await S.sb.from(t).update(up).eq('id',id).select('id');if(error)throw error;
+        if(!data||!data.length){const row={id,data:v};if(t==='visits')row.created_by=S.uid;const {error:e2}=await S.sb.from(t).insert(row);if(e2)throw e2}
+      }
+      sbChanged(t);
+    },
+    async update(p){
+      if(coll==='members'){const q={};['role','status','inspector'].forEach(f=>{if(f in p)q[f]=p[f]});await sbProf(id,q);sbChanged(t);return}
+      const g=await d.get();if(!g.exists)throw sbE('not_found');await d.set(Object.assign({},g.data(),p));
+    },
+    async delete(){
+      if(t==='profiles')await sbProf(id,{status:'removed'},coll==='requests'?['pending']:['active','blocked']);
+      else{const {data,error}=await S.sb.from(t).delete().eq('id',id).select('id');if(error)throw error;if(!data||!data.length)throw sbE('permission_denied')}
+      sbChanged(t);
+    }};
+  return d;
+}
+const sbDb=()=>({collection:sbColl,doc:sbDoc});
+function sbUser(u){
+  const md=u.user_metadata||{};
+  return{id:async()=>u.id,can:async()=>true,canEdit:async()=>false,
+    me:async()=>({name:md.full_name||u.email||'',email:u.email||''}),
+    async profiles(ids){const out={};if(!ids.length)return out;
+      const {data}=await S.sb.from('profiles').select('id,full_name,email').in('id',ids);
+      (data||[]).forEach(p=>{out[p.id]={name:p.full_name||p.email||'',email:p.email||'',avatarUrl:''}});return out},
+    async search(q){q=String(q||'').replace(/[^\p{L}\p{N}@.\- ]/gu,' ').trim();if(q.length<2)return[];
+      const {data}=await S.sb.from('profiles').select('id,full_name,email').or(`full_name.ilike.%${q}%,email.ilike.%${q}%`).limit(20);
+      return(data||[]).map(p=>({id:p.id,name:[p.full_name,p.email].filter(Boolean).join(' · '),avatarUrl:''}))}};
+}
+async function sbMyStatus(){try{const {data}=await S.sb.from('profiles').select('status').eq('id',S.uid).maybeSingle();S.myStatus=data?data.status:null}catch(_){}}
+/* photos: private bucket, one folder per uploader; shown through short-lived signed links */
+const PH={};
+const photoUrl=id=>S.sb?(PH[id]&&PH[id].x>Date.now()?PH[id].u:''):'/_blob/'+id;
+async function hydratePhotos(root){
+  if(!S.sb||!root)return;
+  const els=[...root.querySelectorAll('[data-ph]')];if(!els.length)return;
+  const need=[...new Set(els.map(e=>e.dataset.ph))].filter(id=>!photoUrl(id));
+  if(need.length)try{const {data}=await S.sb.storage.from('photos').createSignedUrls(need,3600);
+    (data||[]).forEach(x=>{if(x&&x.signedUrl&&x.path)PH[x.path]={u:x.signedUrl,x:Date.now()+3000e3}})}catch(_){}
+  els.forEach(e=>{const u=photoUrl(e.dataset.ph);
+    if(!u){if(e.tagName==='IMG'&&!e.getAttribute('src'))e.dispatchEvent(new Event('error'));return}
+    if(e.tagName==='A')e.href=u;else if(e.getAttribute('src')!==u){e.crossOrigin='anonymous';e.src=u}});
+}
+function sbAssets(){return{
+  async upload(blob){
+    const key=crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2);
+    const path=S.uid+'/'+key+'.jpg';
+    const {error}=await S.sb.storage.from('photos').upload(path,blob,{contentType:'image/jpeg',upsert:false});
+    if(error)throw /exceed|size/i.test(error.message||'')?sbE('quota_or_state'):error;
+    return{id:path,url:URL.createObjectURL(blob)};
+  },
+  async delete(id){const {error}=await S.sb.storage.from('photos').remove([id]);if(error)throw error}}}
+const DL_SHIM={async save({filename,data}){
+  const u=URL.createObjectURL(new Blob([data]));const a=el('a',{href:u,download:filename,style:'display:none'});
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000)}};
+async function sbInit(){
+  try{await loadLib(LIB_SB)}catch(_){S.sbErr=true;return null}
+  if(!window.supabase||!window.supabase.createClient){S.sbErr=true;return null}
+  const sb=S.sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{flowType:'implicit',detectSessionInUrl:false,persistSession:true,autoRefreshToken:true}});
+  const hp=new URLSearchParams(INIT_HASH.slice(1)),qp=new URLSearchParams(INIT_SEARCH);
+  const er=hp.get('error_description')||qp.get('error_description')||hp.get('error')||qp.get('error');
+  const expired='انتهت صلاحية الرابط أو سبق استخدامه. اطلب رابطاً جديداً.';
+  if(er)S.authNote=/expired|invalid|otp/i.test(er+(hp.get('error_code')||qp.get('error_code')||''))?expired:'تعذّر إكمال العملية من الرابط: '+er;
+  if(hp.get('access_token')&&hp.get('refresh_token')){
+    try{const r=await sb.auth.setSession({access_token:hp.get('access_token'),refresh_token:hp.get('refresh_token')});if(r.error)throw r.error;
+      if(hp.get('type')==='recovery')S.recovery=true;else if(hp.get('type')==='signup')toast('تم تأكيد بريدك');}
+    catch(_){S.authNote=expired}
+  }
+  let sess=null;try{sess=(await sb.auth.getSession()).data.session}catch(_){}
+  sb.auth.onAuthStateChange(ev=>{
+    if(ev==='SIGNED_OUT'&&!S.authNeeded)location.reload();
+    if(ev==='PASSWORD_RECOVERY'&&!S.recovery){S.recovery=true;refreshAccess()}
+  });
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')sbAll()});
+  setInterval(sbAll,60000);
+  return sess;
+}
+async function signOut(){try{await S.sb.auth.signOut()}catch(_){}location.reload()}
+const signOutBtn=()=>el('button',{class:'btn sm',type:'button',onclick:signOut},'تسجيل الخروج');
+function renderAcct(){
+  const a=$('#acct');if(!a)return;const on=!!(S.sb&&S.db&&S.uid);a.hidden=!on||isGated();if(a.hidden)return;
+  a.replaceChildren(el('span',null,(S.meName||'')+(S.meEmail&&S.meEmail!==S.meName?' · '+S.meEmail:'')+(ROLES[S.role]?' · '+ROLES[S.role]:'')),signOutBtn());
+}
+/* sign in, sign up, forgotten password, new password */
+function authForm(){
+  const m=S.recovery?'recovery':S.authMode||'login';
+  const T={login:['تسجيل الدخول','ادخل ببريدك الإلكتروني وكلمة المرور الخاصة بك.','دخول'],
+    signup:['إنشاء حساب','سجّل ببريدك الإلكتروني. بعد التسجيل ينتظر حسابك موافقة المسؤول وتحديد دورك.','إنشاء الحساب'],
+    reset:['استعادة كلمة المرور','نرسل إلى بريدك رابطاً لتعيين كلمة مرور جديدة.','إرسال الرابط'],
+    recovery:['تعيين كلمة مرور جديدة','اكتب كلمة المرور الجديدة لحسابك.','حفظ كلمة المرور']}[m];
+  const f=(id,label,type,ac)=>el('label',null,el('span',{class:'lbl'},label),el('input',{id,type,autocomplete:ac,dir:type==='text'?null:'ltr'}));
+  const lnk=(t,to)=>el('button',{type:'button',class:'linkb',onclick:()=>{S.authMode=to;S.authNote='';renderGate()}},t);
+  const msg=el('p',{class:'msg',id:'au-msg',role:'alert',hidden:true});
+  const form=el('form',{class:'authf',novalidate:true,onsubmit:e=>{e.preventDefault();authSubmit(m,form,msg)}},
+    m==='signup'?f('au-name','الاسم الكامل','text','name'):null,
+    m!=='recovery'?f('au-email','البريد الإلكتروني','email','email'):null,
+    m!=='reset'?f('au-pass',m==='recovery'?'كلمة المرور الجديدة (8 أحرف على الأقل)':m==='signup'?'كلمة المرور (8 أحرف على الأقل)':'كلمة المرور','password',m==='login'?'current-password':'new-password'):null,
+    msg,el('button',{class:'btn primary',type:'submit',id:'au-go'},T[2]),
+    m==='recovery'?null:el('div',{class:'alinks'},m==='login'?[lnk('إنشاء حساب جديد','signup'),lnk('نسيت كلمة المرور؟','reset')]:lnk('لديك حساب؟ سجّل الدخول','login')));
+  return[el('h2',null,T[0]),el('p',{class:'hint'},T[1]),S.authNote?el('p',{class:'msg warn'},S.authNote):null,form];
+}
+function authErr(e){
+  const c=String(e&&e.code||''),m=String(e&&e.message||'');
+  if(c==='invalid_credentials'||/invalid login/i.test(m))return 'البريد أو كلمة المرور غير صحيحة.';
+  if(c==='email_not_confirmed'||/not confirmed/i.test(m))return 'لم يتم تأكيد بريدك بعد. افتح رابط التأكيد المرسل إلى بريدك.';
+  if(c==='user_already_exists'||/already registered/i.test(m))return 'هذا البريد مسجل مسبقاً. سجّل الدخول أو استعد كلمة المرور.';
+  if(c==='weak_password'||/password/i.test(m)&&/least|weak|short/i.test(m))return 'كلمة المرور ضعيفة. استخدم 8 أحرف على الأقل تجمع حروفاً وأرقاماً.';
+  if(c==='same_password')return 'اختر كلمة مرور مختلفة عن السابقة.';
+  if(c==='signup_disabled')return 'إنشاء الحسابات مغلق حالياً. تواصل مع المسؤول.';
+  if(/rate|too many/i.test(c+' '+m)||(e&&e.status===429))return 'محاولات كثيرة. انتظر قليلاً ثم حاول مرة أخرى.';
+  return 'تعذّر إتمام العملية. تحقق من الاتصال وحاول مرة أخرى.';
+}
+async function authSubmit(m,form,msg){
+  const g=id=>{const e=form.querySelector('#'+id);return e?e.value:''};
+  const say=(t,ok)=>{msg.hidden=!t;msg.textContent=t||'';msg.className='msg'+(ok?' ok':'')};
+  const email=g('au-email').trim(),pass=g('au-pass'),name=g('au-name').trim(),b=form.querySelector('#au-go');
+  if(m!=='recovery'&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return say('اكتب بريداً إلكترونياً صحيحاً.');
+  if(m==='signup'&&name.length<3)return say('اكتب اسمك الكامل.');
+  if(m==='login'&&!pass)return say('اكتب كلمة المرور.');
+  if((m==='signup'||m==='recovery')&&pass.length<8)return say('كلمة المرور يجب ألا تقل عن 8 أحرف.');
+  const back=location.origin+location.pathname,A=S.sb.auth;
+  b.disabled=true;say('');let done=false;
+  try{let r;
+    if(m==='login'){r=await A.signInWithPassword({email,password:pass});if(r.error)throw r.error;done=true;location.reload();return}
+    if(m==='signup'){r=await A.signUp({email,password:pass,options:{data:{full_name:name},emailRedirectTo:back}});if(r.error)throw r.error;
+      if(r.data&&r.data.session){done=true;location.reload();return}
+      done=true;form.querySelectorAll('input').forEach(i=>{i.disabled=true});
+      say('تم إنشاء الحساب. افتح رسالة التأكيد المرسلة إلى '+email+' واضغط الرابط، ثم سجّل الدخول.',true);return}
+    if(m==='reset'){r=await A.resetPasswordForEmail(email,{redirectTo:back});if(r.error)throw r.error;
+      say('إن كان البريد مسجلاً فستصلك رسالة فيها رابط تعيين كلمة المرور.',true);return}
+    if(m==='recovery'){r=await A.updateUser({password:pass});if(r.error)throw r.error;done=true;toast('تم تغيير كلمة المرور');location.reload();return}
+  }catch(e){say(authErr(e))}
+  finally{if(!done)b.disabled=false}
+}
+
+let reqWatch=false;
+function watchRequests(){
+  if(reqWatch||!S.db)return;reqWatch=true;
+  S.db.collection('requests').limit(500).onSnapshot(snap=>{
+    S.requests={};snap.docs.forEach(d=>{S.requests[d.id]=d.data()});
+    const n=Object.keys(S.requests).filter(id=>!S.members[id]).length;$('#tab-users').textContent=n?`المستخدمون (${n})`:'المستخدمون';
+    if(S.view==='users')renderUsers();
+  },()=>{});
+}
 /* ---------- boot ---------- */
 buildForm();updateLive();
 const FORM=$('#visitForm');FORM.addEventListener('input',onInput);FORM.addEventListener('change',onInput);FORM.addEventListener('submit',e=>{e.preventDefault();save()});
@@ -1341,27 +1581,38 @@ $('#res-status').hidden=false;refreshAccess();
 }
 
 (async function init(){
-  const use=n=>window.claude&&window.claude.use?window.claude.use(n).catch(()=>null):Promise.resolve(null);
-  const [db,user,dl,as,mcp]=await Promise.all([use('db'),use('user'),use('downloads'),use('assets'),use('mcp')]);
+  let db=null,user=null,dl=null,as=null,mcp=null;
+  if(window.claude&&window.claude.use){
+    const use=n=>window.claude.use(n).catch(()=>null);
+    [db,user,dl,as,mcp]=await Promise.all([use('db'),use('user'),use('downloads'),use('assets'),use('mcp')]);
+  }else{
+    /* outside Claude (GitHub Pages): Supabase, with a login per member */
+    dl=DL_SHIM;const sess=await sbInit();
+    if(sess&&!S.recovery){db=sbDb();user=sbUser(sess.user);as=sbAssets();ROLES.admin='مسؤول'}
+    else if(S.sb&&!S.recovery)S.authNeeded=true;
+  }
   S.db=db;S.mcp=mcp;S.downloads=dl;S.assets=as;refreshPhotoUi();
   if(user){
     try{S.uid=await user.id()}catch(_){}
     try{S.canWrite=await user.can('data.write')}catch(_){}
     try{S.canEdit=await user.canEdit()}catch(_){}
-    try{const me=await user.me();S.meName=(me&&me.name)||'';}catch(_){}
+    try{const me=await user.me();S.meName=(me&&me.name)||'';S.meEmail=(me&&me.email)||'';}catch(_){}
   }
   S.user=user;S.ready=true;
   refreshAccess();updateLive();
   if(!db){S.loaded=true;S.statusMsg='';renderResults();return}
-  db.collection('members').limit(1000).onSnapshot(snap=>{
-    S.members={};snap.docs.forEach(d=>{S.members[d.id]=d.data()});S.membersLoaded=true;
+  db.collection('members').limit(1000).onSnapshot(async snap=>{
+    S.members={};snap.docs.forEach(d=>{S.members[d.id]=d.data()});
+    if(S.sb){ /* admins are members with the admin role; the database enforces the same rule */
+      const m=S.members[S.uid];S.canEdit=!!m&&m.role==='admin'&&m.status==='active';
+      if(!m)await sbMyStatus();
+    }
+    S.membersLoaded=true;const was=isGated();
     refreshAccess();prefillAuditor();if(S.role==='pending')ensureRequest();
+    if(S.sb&&was&&!isGated())sbAll(); /* just approved: load what the database now lets this member see */
+    if(S.canEdit)watchRequests();
   },()=>{S.membersLoaded=true;refreshAccess()});
-  if(S.canEdit)db.collection('requests').limit(500).onSnapshot(snap=>{
-    S.requests={};snap.docs.forEach(d=>{S.requests[d.id]=d.data()});
-    const n=Object.keys(S.requests).filter(id=>!S.members[id]).length;$('#tab-users').textContent=n?`المستخدمون (${n})`:'المستخدمون';
-    if(S.view==='users')renderUsers();
-  },()=>{});
+  if(S.canEdit)watchRequests();
   db.collection('schedule').limit(500).onSnapshot(snap=>{
     S.sched={};snap.docs.forEach(d=>{S.sched[d.id]=d.data()});S.schedLoaded=true;refreshLists();
     const c=codeOf(val('f-branch'));if(!$('#visitForm').hidden&&!S.curSched&&c&&S.sched[c]){
