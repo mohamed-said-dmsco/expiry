@@ -326,7 +326,7 @@ function field(label,input,req){return el('div',{class:'fld'},el('label',{for:in
 function inp(id,type,attrs){return el('input',Object.assign({id,type:type||'text',autocomplete:'off'},attrs||{}))}
 
 /* ---------- state ---------- */
-const S={sig:{},sigDirty:{},sigLoad:{},filtC:'',editId:null,editRec:null,meName:'',rendering:false,sched:{},schedLoaded:false,curSched:null,db:null,assets:null,photos:{},uploading:0,downloads:null,uid:null,canWrite:null,canEdit:false,visits:[],loaded:false,view:'new',detail:null,manual:{},saving:false,warnedSample:false};
+const S={sig:{},sigDirty:{},sigLoad:{},filtC:'',editId:null,editRec:null,meName:'',rendering:false,sched:{},schedLoaded:false,curSched:null,db:null,assets:null,photos:{},uploading:0,downloads:null,uid:null,canWrite:null,canEdit:false,visits:[],loaded:false,view:'new',detail:null,manual:{},saving:false,warnedSample:false,editAdded:[],editRemoved:[],keepFields:false,dirty:false,draftDone:false};
 
 /* ---------- build form ---------- */
 function buildForm(){
@@ -384,7 +384,7 @@ function buildForm(){
         signField('مراجعة واعتماد التدقيق الداخلي','sg-ia'))),
     el('p',{class:'msg',id:'formMsg',role:'alert',hidden:true})
   );
-  S.curSched=null;refreshLists();
+  S.curSched=null;S.keepFields=false;refreshLists();
   f.addEventListener('input',e=>{const id=e.target.id;if(id==='f-pharm'||id==='f-auditor'||id==='f-pharmid')syncSignNames();else if(id==='sg-ph-n'||id==='sg-qc-n'||id==='sg-ph-id')e.target.dataset.touched=e.target.value?'1':''});
   refreshPhotoUi();
 }
@@ -398,7 +398,7 @@ function signPad(label,id,withId){
   const pos=e=>{const b=cv.getBoundingClientRect();return[(e.clientX-b.left)*cv.width/b.width,(e.clientY-b.top)*cv.height/b.height]};
   cv.addEventListener('pointerdown',e=>{e.preventDefault();on=true;try{cv.setPointerCapture(e.pointerId)}catch(_){}[lx,ly]=pos(e);ctx.beginPath();ctx.arc(lx,ly,1.4,0,7);ctx.fill()});
   cv.addEventListener('pointermove',e=>{if(!on)return;e.preventDefault();const[x,y]=pos(e);ctx.beginPath();ctx.moveTo(lx,ly);ctx.lineTo(x,y);ctx.stroke();lx=x;ly=y});
-  const end=()=>{if(!on)return;on=false;S.sig[id]=cv.toDataURL('image/png');S.sigDirty[id]=true;st.textContent='تم التوقيع ✓';const d=document.getElementById(id+'-d');if(d&&!d.value)d.value=todayISO()};
+  const end=()=>{if(!on)return;on=false;S.sig[id]=cv.toDataURL('image/png');S.sigDirty[id]=true;st.textContent='تم التوقيع ✓';const d=document.getElementById(id+'-d');if(d&&!d.value)d.value=todayISO();markDirty()};
   cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
   S.sigLoad[id]=url=>{ctx.clearRect(0,0,cv.width,cv.height);if(url&&safeSig(url)){const im=new Image();im.onload=()=>ctx.drawImage(im,0,0,cv.width,cv.height);im.src=url;S.sig[id]=url;st.textContent='توقيع محفوظ ✓'}};
   return el('div',{class:'fld'},el('label',{for:id+'-n'},label),
@@ -407,7 +407,7 @@ function signPad(label,id,withId){
     withId?inp(id+'-id','text',{inputmode:'numeric',placeholder:'الرقم الوظيفي'}):null,
     el('label',{for:id+'-d',style:'margin-top:6px'},'التاريخ'),inp(id+'-d','date'),
     el('label',{style:'margin-top:6px'},'التوقيع'),cv,
-    el('div',{class:'sigrow'},el('button',{class:'btn',type:'button',onclick:()=>{ctx.clearRect(0,0,cv.width,cv.height);S.sig[id]='';S.sigDirty[id]=true;st.textContent='ارسم التوقيع بالإصبع أو الماوس'}},'مسح التوقيع'),st));
+    el('div',{class:'sigrow'},el('button',{class:'btn',type:'button',onclick:()=>{ctx.clearRect(0,0,cv.width,cv.height);S.sig[id]='';S.sigDirty[id]=true;st.textContent='ارسم التوقيع بالإصبع أو الماوس';markDirty()}},'مسح التوقيع'),st));
 }
 function sampleRow(i){
   const yn=(id,def,opts)=>el('select',{id,'data-i':i},opts.map(o=>el('option',{value:o,selected:o===def?true:null},o)));
@@ -544,7 +544,7 @@ async function addPhoto(i,file){
   try{
     const blob=await compress(file);
     const r=await S.assets.upload(blob,{type:'image/jpeg'});
-    list.push({id:r.id,url:r.url});renderThumbs(i);phStatus(i,`${list.length} من ${MAXP} صور`);return true;
+    list.push({id:r.id,url:r.url});if(S.editId)S.editAdded.push(r.id);markDirty();renderThumbs(i);phStatus(i,`${list.length} من ${MAXP} صور`);return true;
   }catch(e){
     const c=e&&e.code;
     phStatus(i,c==='quota_or_state'?'امتلأت مساحة الصور المتاحة للصفحة.':c==='rate_limited'?'انتظر قليلاً ثم حاول مرة أخرى.':e&&e.message==='img'?'هذه الصيغة غير مدعومة. اختر صورة JPG أو PNG.':'تعذّر رفع الصورة. حاول مرة أخرى.');
@@ -557,9 +557,21 @@ function renderThumbs(i){
     el('img',{src:p.url,alt:'صورة دليل للبند '+(i+1)}),
     el('button',{type:'button','aria-label':'حذف الصورة',onclick:async()=>{
       const k=list.indexOf(p);if(k>=0)list.splice(k,1);renderThumbs(i);phStatus(i,list.length?`${list.length} من ${MAXP} صور`:'');
-      if(!S.editId){try{await S.assets.delete(p.id)}catch(_){}}}},'×'))));
+      markDirty();
+      /* new visit, or a photo added during this edit: nothing saved points at it, so remove it now.
+         A photo of the saved visit is only removed once the edit is saved (see save). */
+      const a=S.editAdded.indexOf(p.id);
+      if(S.editId&&a<0){if(!S.editRemoved.includes(p.id))S.editRemoved.push(p.id);return}
+      if(a>=0)S.editAdded.splice(a,1);
+      if(S.assets){try{await S.assets.delete(p.id)}catch(_){}}}},'×'))));
 }
-function discardPhotos(){if(S.assets&&!S.editId)Object.values(S.photos).forEach(l=>l.forEach(p=>{S.assets.delete(p.id).catch(()=>{})}));S.photos={}}
+function delAssets(ids){if(S.assets)ids.forEach(id=>{S.assets.delete(id).catch(()=>{})})}
+/* drop photos nothing saved refers to: all of a new visit's, or those added during an edit */
+function discardPhotos(){
+  if(S.editId)delAssets(S.editAdded);
+  else delAssets(Object.values(S.photos).flat().map(p=>p.id));
+  S.photos={};S.editAdded=[];S.editRemoved=[];
+}
 
 /* ---------- reading + computing ---------- */
 const val=id=>{const e=document.getElementById(id);return e?e.value.trim():''};
@@ -592,7 +604,7 @@ function updateLive(){
     m.ctrlFail>0||m.sFail>0?chip('fail','تتطلب NCR'):(allAns&&m.sCount>0?chip('pass','مطابق'):chip('na','قيد التعبئة')));
 }
 function onInput(e){
-  const t=e.target;
+  const t=e.target;markDirty();
   if(t.id==='f-branch'){
     if(e.type==='change'){t.value=normBranch(t.value);applySchedule()}
     else{const u=t.value.trim().toUpperCase();if(S.sched[u])applySchedule()}
@@ -610,14 +622,66 @@ function onInput(e){
   S.warnedSample=false;showMsg('');
   updateLive();
 }
-function autoFlags(i){
-  const dv=val('f-date'),ev=val(`s${i}-exp`);if(!dv||!ev)return;
+/* the flags the visit date and expiry date call for; null when they can't be worked out */
+function autoVals(i){
+  const dv=val('f-date'),ev=val(`s${i}-exp`);if(!dv||!ev)return null;
   const vd=new Date(dv+'T00:00:00'),ed=new Date(ev+'T00:00:00');
-  if(isNaN(vd)||isNaN(ed))return;
-  if(!S.manual[i+'f'])document.getElementById(`s${i}-f`).value=ed<addMonths(vd,2)?'Yes':'No';
-  if(!S.manual[i+'g'])document.getElementById(`s${i}-g`).value=ed<=addMonths(vd,12)?'Yes':'No';
+  if(isNaN(vd)||isNaN(ed))return null;
+  return{f:ed<addMonths(vd,2)?'Yes':'No',g:ed<=addMonths(vd,12)?'Yes':'No'};
+}
+function autoFlags(i){
+  /* a cleared expiry date puts the automatic flags back to their default */
+  const a=autoVals(i)||(val(`s${i}-exp`)?null:{f:'No',g:'No'});if(!a)return;
+  if(!S.manual[i+'f'])document.getElementById(`s${i}-f`).value=a.f;
+  if(!S.manual[i+'g'])document.getElementById(`s${i}-g`).value=a.g;
 }
 function showMsg(t,warn){const m=$('#formMsg');m.hidden=!t;m.textContent=t||'';m.className='msg'+(warn?' warn':'')}
+
+/* ---------- unsaved-visit draft ----------
+   The form is kept two ways: claude.hot carries it across a reload caused by a new version of the page
+   (new visits and edits), and localStorage keeps a new visit's draft on this device if the tab is closed
+   or the phone drops it. Cleared on save, reset, cancel and when a new visit starts. */
+const DRAFT_KEY='pd122-visit-draft-v1';
+function collectDraft(){
+  const fields={},radios={},touched=[];
+  $('#visitForm').querySelectorAll('input,select,textarea').forEach(e=>{
+    if(e.type==='file')return;
+    if(e.type==='radio'){if(e.checked)radios[e.name]=e.value;return}
+    if(!e.id)return;fields[e.id]=e.value;if(e.dataset.touched)touched.push(e.id)});
+  const photos={};Object.keys(S.photos).forEach(i=>{if(S.photos[i].length)photos[i]=S.photos[i].map(p=>p.id)});
+  return{v:1,at:Date.now(),fields,radios,touched,manual:S.manual,photos,sig:S.sig,sigDirty:S.sigDirty,
+    editId:S.editId,editRec:S.editId?S.editRec:null,editAdded:S.editAdded,editRemoved:S.editRemoved};
+}
+function writeLocal(){
+  clearTimeout(S.draftT);if(!S.dirty||S.editId)return;
+  try{localStorage.setItem(DRAFT_KEY,JSON.stringify(collectDraft()))}catch(_){}
+}
+function markDirty(){S.dirty=true;clearTimeout(S.draftT);S.draftT=setTimeout(writeLocal,500)}
+function clearDraft(){S.dirty=false;clearTimeout(S.draftT);try{localStorage.removeItem(DRAFT_KEY)}catch(_){}}
+function readLocal(){try{const d=JSON.parse(localStorage.getItem(DRAFT_KEY)||'null');return d&&d.v===1&&!d.editId?d:null}catch(_){return null}}
+function restoreDraft(d){
+  if(S.draftDone)return;S.draftDone=true;
+  if(S.dirty)return; /* they already started typing: don't overwrite it */
+  if(!d||d.v!==1||!d.fields||(d.editId&&!d.editRec))return;
+  S.editId=d.editId||null;S.editRec=d.editRec||null;
+  if(S.editId)go('new');
+  $('#saved').hidden=true;$('#visitForm').hidden=false;
+  $('#visitForm').replaceChildren();buildForm();S.keepFields=true;
+  Object.entries(d.fields).forEach(([id,v])=>{const e=document.getElementById(id);if(e&&typeof v==='string')e.value=v});
+  (d.touched||[]).forEach(id=>{const e=document.getElementById(id);if(e)e.dataset.touched='1'});
+  Object.entries(d.radios||{}).forEach(([n,v])=>{const x=[...document.querySelectorAll('#visitForm input[type=radio]')].find(r=>r.name===n&&r.value===v);if(x)x.checked=true});
+  S.manual=Object.assign({},d.manual);
+  S.photos={};
+  Object.entries(d.photos||{}).forEach(([i,ids])=>{const k=+i;if(!CONTROLS[k]||!Array.isArray(ids))return;
+    S.photos[k]=ids.filter(id=>typeof id==='string').slice(0,MAXP).map(id=>({id,url:'/_blob/'+id}));renderThumbs(k);phStatus(k,`${S.photos[k].length} من ${MAXP} صور`)});
+  ['sg-ph','sg-qc'].forEach(k=>{if(d.sig&&d.sig[k]&&S.sigLoad[k])S.sigLoad[k](d.sig[k])});
+  S.sigDirty=Object.assign({},d.sigDirty);
+  S.editAdded=Array.isArray(d.editAdded)?d.editAdded.slice():[];S.editRemoved=Array.isArray(d.editRemoved)?d.editRemoved.slice():[];
+  S.curSched=S.sched[codeOf(val('f-branch'))]||null;fillPharmList();checkDeviation();
+  for(let i=0;i<20;i++)setLink(i);
+  setEditUi();updateBar();updateLive();S.dirty=true;
+  toast(S.editId?'تمت استعادة التعديلات غير المحفوظة':'تمت استعادة بيانات الزيارة غير المحفوظة');
+}
 
 /* ---------- save ---------- */
 function mark(id){const e=document.getElementById(id);if(e)e.setAttribute('aria-invalid','true');return e}
@@ -661,6 +725,8 @@ async function save(){
       rec.editedAt=Date.now();rec.editedBy=S.uid||null;rec.editedByName=S.meName||'';rec.editCount=(+old.editCount||0)+1;
       await S.db.doc('visits/'+S.editId).set(rec);
     }else await S.db.collection('visits').add(rec);
+    if(edited)delAssets(S.editRemoved); /* photos taken out during the edit, now no longer referenced */
+    S.editAdded=[];S.editRemoved=[];
     saveItems(rec.samples);
     showDone(rec,edited);
   }catch(err){
@@ -678,7 +744,7 @@ function setEditUi(){
   $('#btnSave').textContent=saveLabel();$('#btnReset').textContent=S.editId?'إلغاء التعديل':'مسح النموذج';
 }
 function showDone(rec,edited){
-  S.editId=null;S.editRec=null;setEditUi();
+  clearDraft();S.editId=null;S.editRec=null;setEditUi();
   $('#visitForm').hidden=true;$('#barWrap').hidden=true;
   const s=$('#saved');s.hidden=false;
   s.replaceChildren(
@@ -691,7 +757,7 @@ function showDone(rec,edited){
 function newVisit(){
   S.editId=null;S.editRec=null;setEditUi();
   const keep={auditor:val('f-auditor'),type:val('f-type')};
-  S.photos={};$('#visitForm').replaceChildren();buildForm();S.manual={};S.warnedSample=false;
+  S.photos={};S.editAdded=[];S.editRemoved=[];clearDraft();$('#visitForm').replaceChildren();buildForm();S.manual={};S.warnedSample=false;
   document.getElementById('f-auditor').value=keep.auditor;document.getElementById('f-type').value=keep.type;
   $('#saved').hidden=true;$('#visitForm').hidden=false;updateBar();updateLive();window.scrollTo(0,0);
 }
@@ -710,21 +776,25 @@ function fillForm(r){
   });
   (r.samples||[]).forEach(s=>{const i=(+s.n||0)-1;if(i<0||i>19)return;
     set(`s${i}-sku`,s.sku);set(`s${i}-name`,s.name);set(`s${i}-exp`,s.expiry);set(`s${i}-f`,s.f);set(`s${i}-g`,s.g);set(`s${i}-h`,s.h);
-    S.manual[i+'f']=true;S.manual[i+'g']=true;setLink(i)});
+    /* only a flag that differs from what the dates give was set by hand; the rest keep following the dates */
+    const a=autoVals(i);S.manual[i+'f']=a?a.f!==s.f:s.f!=='No';S.manual[i+'g']=a?a.g!==s.g:s.g!=='No';setLink(i)});
   set('f-ncr',r.ncrNo);set('f-ncrsum',r.ncrSummary);
   const g=r.sign||{};set('sg-ph-n',g.ph);set('sg-ph-d',g.phDate);set('sg-qc-n',g.qc);set('sg-qc-d',g.qcDate);set('sg-ia-n',g.ia);set('sg-ia-d',g.iaDate);
   if(g.phSig&&S.sigLoad['sg-ph'])S.sigLoad['sg-ph'](g.phSig);if(g.qcSig&&S.sigLoad['sg-qc'])S.sigLoad['sg-qc'](g.qcSig);
+  S.keepFields=true;
 }
 function startEdit(id){
   const r=S.visits.find(x=>x.id===id);if(!r||!S.db||S.canWrite===false)return;
   go('new');
-  S.editId=id;S.editRec=r;S.photos={};S.manual={};S.warnedSample=false;
+  discardPhotos();clearDraft();
+  S.editId=id;S.editRec=r;S.photos={};S.editAdded=[];S.editRemoved=[];S.manual={};S.warnedSample=false;
   $('#saved').hidden=true;$('#visitForm').hidden=false;
   $('#visitForm').replaceChildren();buildForm();fillForm(r);
   setEditUi();updateBar();updateLive();showMsg('');window.scrollTo(0,0);
 }
 function cancelEdit(){
-  const id=S.editId;S.editId=null;S.editRec=null;S.photos={};setEditUi();
+  discardPhotos();clearDraft();
+  const id=S.editId;S.editId=null;S.editRec=null;setEditUi();
   $('#visitForm').replaceChildren();buildForm();updateLive();showMsg('');
   go('results');if(id)openDetail(id);
 }
@@ -988,7 +1058,7 @@ function renderDetail(){
   let delBtn=null;
   if(S.canEdit){delBtn=el('button',{class:'btn danger',type:'button',onclick:async e=>{
     const b=e.currentTarget;if(!b.dataset.armed){b.dataset.armed='1';b.textContent='اضغط مرة أخرى لتأكيد الحذف';setTimeout(()=>{delete b.dataset.armed;b.textContent='حذف الزيارة'},4000);return}
-    try{await S.db.doc('visits/'+r.id).delete();S.detail=null;toast('تم حذف الزيارة');renderResults()}catch(_){toast('تعذّر الحذف')}},},'حذف الزيارة')}
+    try{await S.db.doc('visits/'+r.id).delete();delAssets((r.controls||[]).flatMap(c=>c.photos||[]));S.detail=null;toast('تم حذف الزيارة');renderResults()}catch(_){toast('تعذّر الحذف')}},},'حذف الزيارة')}
   const dd=(l,v)=>el('div',null,el('dt',null,l),el('dd',null,v||'—'));
   box.replaceChildren(
     el('div',{class:'tools'},el('button',{class:'btn',type:'button',onclick:()=>{S.detail=null;renderResults()}},'رجوع للنتائج'),
@@ -1047,9 +1117,19 @@ function refreshAccess(){
 buildForm();updateLive();
 const FORM=$('#visitForm');FORM.addEventListener('input',onInput);FORM.addEventListener('change',onInput);FORM.addEventListener('submit',e=>{e.preventDefault();save()});
 $('#btnSave').addEventListener('click',save);
-$('#btnReset').addEventListener('click',()=>{if(S.editId){cancelEdit();return}discardPhotos();S.manual={};S.warnedSample=false;const k={a:val('f-auditor'),t:val('f-type')};$('#visitForm').replaceChildren();buildForm();document.getElementById('f-auditor').value=k.a;document.getElementById('f-type').value=k.t;updateLive();showMsg('');window.scrollTo(0,0)});
+$('#btnReset').addEventListener('click',()=>{if(S.editId){cancelEdit();return}discardPhotos();clearDraft();S.manual={};S.warnedSample=false;const k={a:val('f-auditor'),t:val('f-type')};$('#visitForm').replaceChildren();buildForm();document.getElementById('f-auditor').value=k.a;document.getElementById('f-type').value=k.t;updateLive();showMsg('');window.scrollTo(0,0)});
 go(location.hash==='#results'?'results':'new');
 $('#res-status').hidden=false;refreshAccess();
+{ /* bring back an unsaved visit: from the page reload first, else from this device */
+  const hot=window.claude&&window.claude.hot,local=readLocal();
+  if(hot&&typeof hot.snapshot==='function')try{hot.snapshot(()=>({draft:S.dirty?collectDraft():null}))}catch(_){}
+  if(hot&&typeof hot.ready==='function'){
+    try{hot.ready(d=>restoreDraft(d&&d.draft||local))}catch(_){restoreDraft(local)}
+    setTimeout(()=>restoreDraft(local),2500);
+  }else restoreDraft(local);
+  addEventListener('pagehide',writeLocal);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')writeLocal()});
+}
 
 (async function init(){
   const use=n=>window.claude&&window.claude.use?window.claude.use(n).catch(()=>null):Promise.resolve(null);
@@ -1065,7 +1145,10 @@ $('#res-status').hidden=false;refreshAccess();
   if(!db){S.loaded=true;S.statusMsg='';renderResults();return}
   db.collection('schedule').limit(500).onSnapshot(snap=>{
     S.sched={};snap.docs.forEach(d=>{S.sched[d.id]=d.data()});S.schedLoaded=true;refreshLists();
-    const c=codeOf(val('f-branch'));if(!$('#visitForm').hidden&&!S.curSched&&c&&S.sched[c])applySchedule();else checkDeviation();
+    const c=codeOf(val('f-branch'));if(!$('#visitForm').hidden&&!S.curSched&&c&&S.sched[c]){
+      /* a restored draft or a visit being edited keeps its own values; only link the schedule */
+      if(S.keepFields){S.curSched=S.sched[c];fillPharmList();checkDeviation()}else applySchedule();
+    }else checkDeviation();
     if(S.view==='results'&&S.loaded)renderResults();
   },()=>{});
   const timer=setTimeout(()=>{if(!S.loaded){S.statusMsg='تعذّر الوصول إلى البيانات حتى الآن. سيتم التحديث تلقائياً عند توفرها.';renderResults()}},10000);
